@@ -1,0 +1,8 @@
+# Template only: not installed or enabled. Replace placeholders after review.
+[Unit]
+Description=Manyfaced read-only capacity sampling (not an alert route)
+
+[Service]
+Type=oneshot
+WorkingDirectory=@REPOSITORY@
+ExecStart=@PYTHON@ -m scripts.capacity_service --path @PATH@ --mount @MOUNT@ --reserve-bytes @BYTES@ --reserve-inodes @INODES@ --interval @INTERVAL@ --warning-seconds @WARNING@ --max-age-seconds @MAXAGE@
