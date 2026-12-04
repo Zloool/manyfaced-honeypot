@@ -9,6 +9,8 @@ import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 
+from pathlib import Path
+from scripts.capacity_alert_state import deliver_alert
 from scripts.host_capacity_snapshot import collect
 from typing import Any
 
@@ -144,6 +146,35 @@ def run_cycle(
     except Exception as exc:
         result = {'severity': 'unknown', 'reason': f'collection failed: {type(exc).__name__}'}
     return result, notify(result, adapter)
+
+
+def run_persistent_cycle(
+    *,
+    state_path: Path,
+    bounded_adapter: Callable[[dict[str, Any]], bool],
+    event_context: dict[str, Any],
+    now: datetime,
+    max_attempts: int,
+    reminder_seconds: float,
+    **cycle_args: Any,
+) -> tuple[dict[str, Any], str]:
+    """Run one assessment and serialize alert decisions; adapter must enforce its bound."""
+    status = 'failed'
+
+    def dispatch(result: dict[str, Any]) -> bool:
+        nonlocal status
+        status = deliver_alert(
+            state_path,
+            {**result, 'evidence': event_context},
+            now=now,
+            adapter=bounded_adapter,
+            max_attempts=max_attempts,
+            reminder_seconds=reminder_seconds,
+        )
+        return status == 'accepted'
+
+    result, _ = run_cycle(**cycle_args, adapter=dispatch)
+    return result, status
 
 
 def main() -> int:
