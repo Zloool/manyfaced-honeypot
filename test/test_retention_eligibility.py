@@ -32,7 +32,7 @@ PROOF = Proof(
 
 
 def test_synthetic_candidate_is_only_a_dry_run():
-    assert assess(ROW, POLICY, PROOF).eligible
+    assert assess(ROW, POLICY, PROOF).hypothetical_match
     assert assess(ROW, POLICY, PROOF).dry_run
 
 
@@ -58,5 +58,5 @@ def test_synthetic_candidate_is_only_a_dry_run():
 )
 def test_uncertain_evidence_is_retained(row, policy, proof):
     result = assess(row, policy, proof)
-    assert not result.eligible
+    assert not result.hypothetical_match
     assert result.dry_run

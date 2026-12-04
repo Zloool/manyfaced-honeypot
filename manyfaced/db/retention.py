@@ -44,7 +44,7 @@ class Proof:
 
 @dataclass(frozen=True)
 class Assessment:
-    eligible: bool
+    hypothetical_match: bool
     reason: str
     dry_run: bool = True
 
