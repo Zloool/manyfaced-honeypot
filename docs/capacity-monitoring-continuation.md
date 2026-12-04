@@ -7,7 +7,17 @@ is not evidence of persisted captures or a verified backup. Missing, stale, futu
 invalid data remain UNKNOWN. Two-point trends are not guarantees. `run_cycle` accepts
 an injected alert adapter; adapter failure or absence is failed delivery. The CLI has
 no adapter, emits JSON only and always exits nonzero. It cannot deliver an alert. It
-does not implement retries, reminders, recovery hysteresis or persistence across runs.
+does not integrate durable alert state, retries, reminders or recovery hysteresis.
+
+`capacity_alert_state.deliver_alert` is a separate local-only primitive with SQLite
+state, bounded immediate retries (1–10), identical-event suppression, and reminders.
+The caller must inject an adapter and a state path and enforce a bounded adapter
+runtime; no real adapter is provided. SQLite serializes callers; a busy, corrupt or
+unwritable state database fails closed. A changed event alerts immediately. Clock
+regression fails closed. Adapter acceptance is not proof of receipt. A crash after
+adapter acceptance and before commit can duplicate an alert; exactly-once delivery
+is not claimed. State loss or replacement also loses deduplication history. Alerts
+are not recovery evidence, and this primitive does not implement recovery notices.
 
 The `.service.in` and `.timer.in` files are inert templates, not installed or enabled.
 They require one configured instance per backing filesystem. They do not supply a
@@ -20,7 +30,7 @@ semantics before staging; they are not a ready-to-enable monitoring system.
   filesystems, including bind mounts and usable-byte accounting. Measure peak growth
   and specify byte/inode reserves, intervals, freshness and response/WAL/deploy and
   rollback budgets for each. Same-device bind mounts need independent validation.
-- Implement and test bounded alert retries, deduplication, reminders and recovery;
+- Integrate and verify the local retry/dedup/reminder primitive, implement recovery;
   wire an explicit authorized adapter to Default's existing route without copying
   credentials. Confirm operator receipt of test alerts and failure/recovery notices;
   adapter acceptance alone does not prove delivery.
