@@ -1,6 +1,7 @@
-"""Synthetic-only integration harness; never configure as an operational monitor.
+"""Explicit synthetic sources and bounded local sink; no operational adapters.
 
-All inputs and outputs are caller-supplied test fixtures. No network transport exists.
+The compatibility CLI delegates to the scheduler's real capacity_service entrypoint.
+Fixture evidence is a caller assertion only, never production provenance verification.
 """
 
 from __future__ import annotations
@@ -15,7 +16,6 @@ from datetime import datetime
 from pathlib import Path
 
 from scripts.capacity_evidence import read_evidence
-from scripts.capacity_service import run_persistent_cycle
 
 
 def bounded_sink(event: dict, sink: Path, mode: str, timeout: float) -> bool:
@@ -34,6 +34,34 @@ def bounded_sink(event: dict, sink: Path, mode: str, timeout: float) -> bool:
         return result.returncode == 0
     except (OSError, subprocess.TimeoutExpired, ValueError):
         return False
+
+
+def load_fixture(path: Path):
+    """Inject deterministic, finite samples and explicitly synthetic evidence."""
+    data = json.loads(path.read_text(encoding='utf-8'))
+    now = datetime.fromisoformat(data['now'])
+    if now.utcoffset() is None:
+        raise ValueError('fixture time must have a timezone')
+    if not isinstance(data['samples'], list):
+        raise TypeError('fixture samples must be a list')
+    samples = iter(data['samples'])
+    evidence = {}
+    for kind in ('capture', 'backup'):
+        spec = data.get(kind)
+        evidence[kind] = {'status': 'unknown', 'kind': kind}
+        if isinstance(spec, dict):
+            try:
+                evidence[kind] = read_evidence(
+                    Path(spec['path']),
+                    kind=kind,
+                    identity=spec['identity'],
+                    now=now,
+                    max_age=spec['max_age'],
+                    verify=lambda *_: True,
+                )
+            except (KeyError, TypeError, ValueError):
+                pass
+    return now, evidence, lambda *unused: next(samples)
 
 
 def main() -> int:
@@ -57,51 +85,28 @@ def main() -> int:
         return 0
     if not all((args.fixture, args.state, args.sink)):
         parser.error('fixture, state and sink are required')
+    from scripts.capacity_service import main as service_main
+
     data = json.loads(Path(args.fixture).read_text(encoding='utf-8'))
-    now = datetime.fromisoformat(data['now'])
-    if now.utcoffset() is None:
-        parser.error('fixture time must have a timezone')
-    samples = iter(data['samples'])
-    evidence = {
-        kind: read_evidence(
-            Path(data[kind]['path']),
-            kind=kind,
-            identity=data[kind]['identity'],
-            now=now,
-            max_age=data[kind]['max_age'],
-        )
-        for kind in ('capture', 'backup')
+    options = {
+        'path': 'synthetic',
+        'mount': 'synthetic',
+        'interval': 1,
+        'reserve-bytes': data['reserve_bytes'],
+        'reserve-inodes': data['reserve_inodes'],
+        'warning-seconds': data['warning_seconds'],
+        'max-age-seconds': data['max_age_seconds'],
+        'reminder-seconds': data['reminder_seconds'],
+        'max-attempts': data.get('max_attempts', 1),
+        'state': args.state,
+        'synthetic-fixture': args.fixture,
+        'synthetic-sink': args.sink,
+        'synthetic-mode': args.mode,
+        'adapter-timeout': args.timeout,
     }
-    result, status = run_persistent_cycle(
-        state_path=Path(args.state),
-        bounded_adapter=lambda item: bounded_sink(item, Path(args.sink), args.mode, args.timeout),
-        event_context=evidence,
-        now=now,
-        max_attempts=data.get('max_attempts', 1),
-        reminder_seconds=data['reminder_seconds'],
-        path='synthetic',
-        mount='synthetic',
-        reserve_bytes=data['reserve_bytes'],
-        reserve_inodes=data['reserve_inodes'],
-        interval=1,
-        warning_seconds=data['warning_seconds'],
-        max_age_seconds=data['max_age_seconds'],
-        collector=lambda *unused: next(samples),
-        sleeper=lambda _: None,
-        clock=lambda: now,
+    return service_main(
+        [part for key, value in options.items() for part in (f'--{key}', str(value))]
     )
-    print(
-        json.dumps(
-            {
-                'assessment': result,
-                'evidence': evidence,
-                'adapter_status': status,
-                'operator_delivery_verified': False,
-            },
-            sort_keys=True,
-        )
-    )
-    return 0 if status in ('accepted', 'suppressed') else 3
 
 
 if __name__ == '__main__':

@@ -1,8 +1,8 @@
 # Template only: not installed or enabled. Replace placeholders after review.
 [Unit]
-Description=Manyfaced read-only capacity sampling (not an alert route)
+Description=Manyfaced capacity cycle (operational adapters disabled)
 
 [Service]
 Type=oneshot
 WorkingDirectory=@REPOSITORY@
-ExecStart=@PYTHON@ -m scripts.capacity_service --path @PATH@ --mount @MOUNT@ --reserve-bytes @BYTES@ --reserve-inodes @INODES@ --interval @INTERVAL@ --warning-seconds @WARNING@ --max-age-seconds @MAXAGE@
+ExecStart=@PYTHON@ -m scripts.capacity_service --path @PATH@ --mount @MOUNT@ --reserve-bytes @BYTES@ --reserve-inodes @INODES@ --interval @INTERVAL@ --warning-seconds @WARNING@ --max-age-seconds @MAXAGE@ --state @STATE@ --adapter-timeout @ADAPTER_TIMEOUT@ --max-attempts @MAX_ATTEMPTS@ --reminder-seconds @REMINDER@@SYNTHETIC@

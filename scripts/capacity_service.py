@@ -177,7 +177,7 @@ def run_persistent_cycle(
     return result, status
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--path', required=True)
     parser.add_argument('--mount', required=True)
@@ -186,11 +186,89 @@ def main() -> int:
     parser.add_argument('--interval', type=float, required=True)
     parser.add_argument('--warning-seconds', type=float, required=True)
     parser.add_argument('--max-age-seconds', type=float, required=True)
-    args = parser.parse_args()
-    result, delivered = run_cycle(**vars(args))
-    print(json.dumps({'assessment': result, 'delivery_confirmed': delivered}, sort_keys=True))
-    # The CLI intentionally has no configured alert adapter; stdout is not delivery.
-    return 2 if result['severity'] == 'critical' else 3
+    parser.add_argument('--state', required=True)
+    parser.add_argument('--max-attempts', type=int, default=2)
+    parser.add_argument('--reminder-seconds', type=float, default=60)
+    parser.add_argument('--adapter-timeout', type=float, default=2)
+    parser.add_argument('--synthetic-fixture')
+    parser.add_argument('--synthetic-sink')
+    parser.add_argument('--synthetic-mode', choices=('accept', 'fail', 'hang'), default='accept')
+    args = parser.parse_args(argv)
+    # No operational collector, evidence verifier or notification route is enabled.
+    # Reject before collection or state writes, rather than reporting stdout as delivery.
+    if not args.synthetic_fixture or not args.synthetic_sink:
+        parser.error(
+            'operational monitoring disabled; explicit synthetic fixture and sink required'
+        )
+    if (
+        not 1 <= args.max_attempts <= 10
+        or not math.isfinite(args.reminder_seconds)
+        or args.reminder_seconds <= 0
+        or not math.isfinite(args.adapter_timeout)
+        or not 0 < args.adapter_timeout <= 30
+    ):
+        parser.error('invalid bounded delivery policy')
+    from scripts.capacity_synthetic import bounded_sink, load_fixture
+
+    try:
+        now, evidence, collector = load_fixture(Path(args.synthetic_fixture))
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        print(
+            json.dumps(
+                {
+                    'assessment': {'severity': 'unknown'},
+                    'adapter_status': 'failed',
+                    'synthetic_only': True,
+                    'delivery_attempts': 0,
+                    'reason': f'invalid synthetic fixture: {type(exc).__name__}',
+                    'operator_delivery_verified': False,
+                },
+                sort_keys=True,
+            )
+        )
+        return 3
+    attempts = 0
+
+    def adapter(event: dict[str, Any]) -> bool:
+        nonlocal attempts
+        attempts += 1
+        return bounded_sink(
+            event, Path(args.synthetic_sink), args.synthetic_mode, args.adapter_timeout
+        )
+
+    result, status = run_persistent_cycle(
+        state_path=Path(args.state),
+        bounded_adapter=adapter,
+        event_context=evidence,
+        now=now,
+        max_attempts=args.max_attempts,
+        reminder_seconds=args.reminder_seconds,
+        path=args.path,
+        mount=args.mount,
+        reserve_bytes=args.reserve_bytes,
+        reserve_inodes=args.reserve_inodes,
+        interval=args.interval,
+        warning_seconds=args.warning_seconds,
+        max_age_seconds=args.max_age_seconds,
+        collector=collector,
+        sleeper=lambda _: None,
+        clock=lambda: now,
+    )
+    print(
+        json.dumps(
+            {
+                'assessment': result,
+                'evidence': evidence,
+                'adapter_status': status,
+                'delivery_attempts': attempts,
+                'synthetic_only': True,
+                'operator_delivery_verified': False,
+            },
+            sort_keys=True,
+        )
+    )
+    # Acceptance only acknowledges a local synthetic sink, never operator receipt.
+    return 0 if status in ('accepted', 'suppressed') else 3
 
 
 if __name__ == '__main__':

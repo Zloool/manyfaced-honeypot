@@ -1,7 +1,7 @@
 """Render inert systemd capacity templates; never install or enable units.
 
-The monitor CLI has no alert adapter and always returns nonzero. Rendered units
-are for offline review only, not a ready-to-enable monitoring service.
+The monitor CLI requires explicit synthetic sources and a local sink; operational
+adapters remain disabled. Rendered units are not ready-to-enable monitoring.
 """
 
 from pathlib import Path, PurePosixPath
@@ -42,6 +42,13 @@ def render(
     max_age_seconds: int,
     boot_delay: int,
     period: int,
+    state: str,
+    synthetic_fixture: str | None = None,
+    synthetic_sink: str | None = None,
+    synthetic_mode: str = 'accept',
+    adapter_timeout: int = 2,
+    max_attempts: int = 2,
+    reminder_seconds: int = 60,
 ) -> tuple[str, str]:
     """Return review-only service and timer contents after validating all inputs."""
     replacements = {
@@ -56,7 +63,23 @@ def render(
         '@MAXAGE@': _positive(max_age_seconds),
         '@BOOT_DELAY@': _positive(boot_delay),
         '@PERIOD@': _positive(period),
+        '@STATE@': _path(state),
+        '@ADAPTER_TIMEOUT@': _positive(adapter_timeout),
+        '@MAX_ATTEMPTS@': _positive(max_attempts),
+        '@REMINDER@': _positive(reminder_seconds),
     }
+    if adapter_timeout > 30 or max_attempts > 10:
+        raise ValueError('delivery policy exceeds bounds')
+    if bool(synthetic_fixture) != bool(synthetic_sink):
+        raise ValueError('synthetic fixture and sink must be supplied together')
+    if synthetic_mode not in ('accept', 'fail', 'hang'):
+        raise ValueError('invalid synthetic mode')
+    replacements['@SYNTHETIC@'] = (
+        f' --synthetic-fixture {_path(synthetic_fixture)}'
+        f' --synthetic-sink {_path(synthetic_sink)} --synthetic-mode {synthetic_mode}'
+        if synthetic_fixture and synthetic_sink
+        else ''
+    )
     if interval > max_age_seconds:
         raise ValueError('sampling interval exceeds maximum age')
     outputs = []

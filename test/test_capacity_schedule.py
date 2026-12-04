@@ -25,6 +25,7 @@ def config():
         max_age_seconds=20,
         boot_delay=10,
         period=100,
+        state='/synthetic/state.sqlite',
     )
 
 
@@ -63,7 +64,7 @@ def test_systemd_specifiers_and_quotes_are_escaped():
     assert '"/synthetic/a%%\\"b\\\\c"' in service
 
 
-def test_rendered_command_reaches_monitor_with_synthetic_cycle(monkeypatch, capsys):
+def test_default_rendered_command_refuses_operational_collection(monkeypatch):
     from scripts import capacity_service
 
     service, _ = render(**config())
@@ -79,12 +80,12 @@ def test_rendered_command_reaches_monitor_with_synthetic_cycle(monkeypatch, caps
         received.update(kwargs)
         return {'severity': 'unknown'}, False
 
-    monkeypatch.setattr(capacity_service, 'run_cycle', fake_cycle)
+    monkeypatch.setattr(capacity_service, 'run_persistent_cycle', fake_cycle)
     monkeypatch.setattr(sys, 'argv', ['capacity_service', *args[3:]])
-    assert capacity_service.main() == 3
-    assert received['path'] == '/synthetic/data'
-    assert received['reserve_bytes'] == 100
-    assert '"delivery_confirmed": false' in capsys.readouterr().out
+    with pytest.raises(SystemExit) as error:
+        capacity_service.main()
+    assert error.value.code == 2
+    assert not received
 
 
 def test_monitor_cli_missing_config_fails_without_collection():

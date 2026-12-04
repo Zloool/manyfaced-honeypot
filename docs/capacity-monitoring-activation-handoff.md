@@ -14,6 +14,57 @@ local [status](capacity-monitoring-status.md) and
 point-in-time development evidence, not current production state. Final integration
 must reconcile implementation-specific details and avoid treating examples as proof.
 
+## Integrated local entrypoint and retention boundary
+
+The rendered `ExecStart` now runs `python -m scripts.capacity_service`, whose
+explicit synthetic mode invokes the shared `run_persistent_cycle` (assessment,
+SQLite serialization/dedup/reminders, bounded retries and sink). The previous
+`capacity_synthetic` CLI is a compatibility wrapper around this same entrypoint,
+not a separate monitor implementation. Supply an explicit absolute `state` path
+to `capacity_schedule.render`; its optional `synthetic_fixture` and
+`synthetic_sink` paths must be supplied together. Optional `synthetic_mode`
+(`accept`, `fail`, `hang`), `adapter_timeout` (1–30 seconds), `max_attempts`
+(1–10) and `reminder_seconds` configure only the fixed local synthetic worker.
+The CLI accepts positive subsecond adapter timeouts as well. Each adapter attempt
+uses a child process with timeout/kill/reap; no arbitrary command or network
+transport is loaded. State lock/corruption errors fail closed without delivery.
+Without explicit synthetic sources **and** sink, the rendered command refuses
+execution before collection or state writes. No operational adapter is enabled.
+
+Synthetic fixture JSON contains timezone-aware `now`, a finite `samples` list
+and optional `capture`/`backup` objects with `path`, `identity`, `max_age`.
+Capacity policy comes from the rendered CLI arguments, not hidden fixture policy.
+Samples and the clock are injected without real collection/sleeping. Evidence
+freshness, source identity and status are evaluated against **caller-asserted
+fixture trust only**; `ok` in this mode is hypothetical, not trusted source
+coverage. Missing/stale/corrupt evidence remains individually UNKNOWN. Output
+always declares `synthetic_only: true` and `operator_delivery_verified: false`.
+Exit 0 acknowledges synthetic acceptance/suppression, NOT operational health or
+recipient receipt. Stable capacity remains UNKNOWN overall; recovery tests do
+not claim production recovery. No source file is changed by the monitor.
+
+`test/test_capacity_entrypoint.py` parses and executes the rendered ExecStart
+argv in fresh subprocesses, using isolated fixture/state/sink paths. This tests
+the intended Python entrypoint and persistence, not a stubbed cycle. Windows
+drive-rooted fixture paths are used locally; `shlex` argument extraction is not
+a substitute for the still-required non-production Linux/systemd quoting,
+boot, restart, overlap, permissions and timeout validation below.
+
+Both storage backends expose `assess_retention_candidate` as a read-only shared
+planning API using `manyfaced.db.retention.assess`. It accepts caller assertions
+without connecting to a database. Scope is `public.honeypot_bears`; UTC cutoff
+equality and recent ingestion are retained, and missing/inconsistent inputs deny
+a hypothetical match. It does **not** read canonical rows, authenticate source
+identity, verify restored archives, or measure reserves. Positive assessments
+are always dry-run, never deletion eligibility. All four legacy archive/delete
+methods remain unconditional denials, including after a hypothetical match.
+Therefore verified-only safety is enforced by disabling deletion entirely, not
+by claiming a completed verified-row deletion mechanism. No retention window,
+ingestion semantics, exact-row manifest or deletion authorization is established.
+The investigation's transaction/revalidation/batch/crash/space requirements
+remain prerequisites for any future deletion implementation, not capabilities
+of this planner. No filesystem reclamation is promised by this change.
+
 ## Required production configuration — operator to complete
 
 For each item record the source, identity, measurement time, owner and evidence

@@ -1,7 +1,7 @@
 """Local alert deduplication; adapter acceptance is not operator delivery.
 
 Caller supplies an isolated state path and a bounded, nonblocking adapter. This is
-not wired into the CLI or a scheduler. Concurrent processes serialize on SQLite.
+wired into the scheduler CLI for synthetic-only use. Concurrent processes serialize on SQLite.
 """
 
 from __future__ import annotations
