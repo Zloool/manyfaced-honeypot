@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from manyfaced.db.retention import Candidate, Policy, Proof, assess
+from manyfaced.db.storage import PostgreSQLStorage, SQLiteStorage
 
 NOW = datetime(2026, 1, 10, tzinfo=UTC)
 POLICY = Policy(
@@ -34,6 +35,19 @@ PROOF = Proof(
 def test_synthetic_candidate_is_only_a_dry_run():
     assert assess(ROW, POLICY, PROOF).hypothetical_match
     assert assess(ROW, POLICY, PROOF).dry_run
+
+
+@pytest.mark.parametrize('backend', [SQLiteStorage, PostgreSQLStorage])
+def test_storage_planning_requires_no_connection_and_never_authorizes_deletion(backend):
+    result = backend.assess_retention_candidate(ROW, POLICY, PROOF)
+    assert result == assess(ROW, POLICY, PROOF)
+    assert result.dry_run and result.hypothetical_match
+    assert not backend.assess_retention_candidate(ROW, None, PROOF).hypothetical_match
+    # Guards reject before touching self: no constructor/connection, even for PG.
+    with pytest.raises(RuntimeError, match='Retention disabled'):
+        backend.delete_old_records(None)
+    with pytest.raises(RuntimeError, match='Retention disabled'):
+        backend.archive_old_records(None)
 
 
 @pytest.mark.parametrize(

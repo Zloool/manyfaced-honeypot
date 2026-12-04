@@ -20,6 +20,8 @@ from datetime import datetime, timedelta
 from threading import Lock, local as _ThreadLocal
 from typing import Any
 
+from manyfaced.db.retention import Assessment, Candidate, Policy, Proof, assess
+
 try:
     import psycopg2  # type: ignore[import-untyped,unused-ignore]  # noqa: F401  # Optional dependency for PostgreSQL backend
 except ImportError:
@@ -361,6 +363,18 @@ _WRITE_LOCK = Lock()
 
 class StorageBackend(ABC):
     """Abstract base for storage backends."""
+
+    @staticmethod
+    def assess_retention_candidate(
+        row: Candidate, policy: Policy | None, proof: Proof | None
+    ) -> Assessment:
+        """Evaluate caller assertions without querying or changing stored data.
+
+        Shared by both backends for offline dry-run planning. This does not read
+        canonical rows, authenticate evidence, or authorize any deletion; even a
+        hypothetical match leaves all destructive retention APIs disabled.
+        """
+        return assess(row, policy, proof)
 
     @abstractmethod
     def insert(self, record: dict) -> None:
