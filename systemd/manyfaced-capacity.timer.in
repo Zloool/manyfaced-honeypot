@@ -3,9 +3,7 @@
 Description=Schedule Manyfaced capacity sampling
 
 [Timer]
-OnBootSec=@BOOT_DELAY@
-OnUnitActiveSec=@PERIOD@
+OnBootSec=@BOOT_DELAY@s
+OnUnitActiveSec=@PERIOD@s
 Unit=manyfaced-capacity.service
-
-[Install]
-WantedBy=timers.target
+# No installation target: activation requires separate operator approval.

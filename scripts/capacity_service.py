@@ -23,7 +23,11 @@ def evaluate(
     max_age_seconds: float,
 ) -> dict[str, Any]:
     """Assess measurements, never equating capacity alone with operational health."""
-    result: dict[str, Any] = {'severity': 'unknown', 'seconds_to_reserve': None}
+    result: dict[str, Any] = {
+        'severity': 'unknown',
+        'seconds_to_reserve': None,
+        'seconds_to_inode_reserve': None,
+    }
     try:
         if (
             now.utcoffset() is None
@@ -76,10 +80,18 @@ def evaluate(
         old = previous['available_bytes']
         if not isinstance(old, int) or isinstance(old, bool) or old < 0:
             raise ValueError('invalid prior measurement')
+        old_inodes = previous['inode_available']
+        if not isinstance(old_inodes, int) or isinstance(old_inodes, bool) or old_inodes < 0:
+            raise ValueError('invalid prior inode measurement')
         rate = (old - available) / elapsed
+        inode_rate = (old_inodes - inodes) / elapsed
         if rate > 0:
             result['seconds_to_reserve'] = (available - reserve_bytes) / rate
             if result['seconds_to_reserve'] <= warning_seconds:
+                result['severity'] = 'warning'
+        if inode_rate > 0:
+            result['seconds_to_inode_reserve'] = (inodes - reserve_inodes) / inode_rate
+            if result['seconds_to_inode_reserve'] <= warning_seconds:
                 result['severity'] = 'warning'
         result['reason'] = 'capacity alone does not establish capture or backup health'
     except (KeyError, TypeError, ValueError, OverflowError) as exc:
