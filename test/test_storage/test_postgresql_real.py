@@ -104,11 +104,10 @@ def test_real_delete_old_records(storage):
     }
     storage.insert(old)
     storage.insert(new)
-    deleted = storage.delete_old_records(days=90)
-    assert deleted == 1
+    with pytest.raises(RuntimeError, match='verified'):
+        storage.delete_old_records(days=90)
     rows = storage.recent_records(limit=100)
-    assert len(rows) == 1
-    assert rows[0]['bot_ip'] == '198.51.100.8'
+    assert {row['bot_ip'] for row in rows} == {'198.51.100.7', '198.51.100.8'}
 
 
 def test_real_aggregate_stats(storage):

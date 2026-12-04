@@ -5,6 +5,8 @@ import sqlite3
 from datetime import datetime
 from unittest.mock import patch
 
+import pytest
+
 # Imports handled by conftest.py sys.path setup
 from manyfaced.common import status as status_mod  # noqa: E402
 from manyfaced.db.storage import SQLiteStorage, StorageBackend, _CREATE_TABLE_SQL  # noqa: E402
@@ -589,8 +591,7 @@ class TestInsertLockContention:
 
 
 class TestRetentionArchiveDelete:
-    """Coverage for retention jobs using the module-wide _WRITE_LOCK (#179)
-    and the archive-doesn't-lose-rows guarantee (#178)."""
+    """Unverified legacy retention must leave source and archive unchanged."""
 
     def _seed(self, storage, rows):
         """Insert rows directly into the storage connection (bypasses insert()).
@@ -603,8 +604,8 @@ class TestRetentionArchiveDelete:
         )
         storage._conn.commit()
 
-    def test_archive_deletes_only_archived_rows(self, tmp_path):
-        """archive_old_records deletes only rows that were copied to archive."""
+    def test_archive_denies_without_creating_archive(self, tmp_path):
+        """Unverified source rows and destination are untouched."""
         db = tmp_path / 'h.db'
         storage = SQLiteStorage(db_path=str(db))
         old_ts = '2000-01-01 00:00:00.000000'
@@ -619,30 +620,18 @@ class TestRetentionArchiveDelete:
         )
 
         dest = str(tmp_path / 'archive.sqlite')
-        result = storage.archive_old_records(days=1, dest_db=dest)
+        with pytest.raises(RuntimeError, match='verified'):
+            storage.archive_old_records(days=1, dest_db=dest)
         storage.close()
 
-        assert result == dest
-        # Old rows gone from main, new row preserved.
         main = sqlite3.connect(str(db))
         remaining = {r[0] for r in main.execute('SELECT id FROM honeypot_bears')}
         main.close()
-        assert remaining == {3}
-        # Both old rows present in archive.
-        arc = sqlite3.connect(dest)
-        archived = {r[0] for r in arc.execute('SELECT id FROM honeypot_bears_archive')}
-        arc.close()
-        assert archived == {1, 2}
+        assert remaining == {1, 2, 3}
+        assert not (tmp_path / 'archive.sqlite').exists()
 
-    def test_archive_idempotent_on_partial_retry(self, tmp_path):
-        """A retry after a partial archive (row already in archive) must still
-        delete the row from the main table, not strand it in both tables (#225).
-
-        Scenario: row 1 was committed to the archive DB in a prior run whose
-        main-table DELETE then failed. On retry, the archive INSERT for row 1
-        hits a PK conflict; with INSERT OR IGNORE it is treated as archived and
-        the row is deleted from main, leaving no duplicate.
-        """
+    def test_archive_denies_even_with_partial_archive(self, tmp_path):
+        """A preexisting partial archive does not establish exact-row coverage."""
         db = tmp_path / 'h.db'
         storage = SQLiteStorage(db_path=str(db))
         old_ts = '2000-01-01 00:00:00.000000'
@@ -670,23 +659,21 @@ class TestRetentionArchiveDelete:
         arc.commit()
         arc.close()
 
-        result = storage.archive_old_records(days=1, dest_db=dest)
+        with pytest.raises(RuntimeError, match='verified'):
+            storage.archive_old_records(days=1, dest_db=dest)
         storage.close()
 
-        assert result == dest
-        # All old rows (1 and 2) removed from main; new row 3 preserved.
         main = sqlite3.connect(str(db))
         remaining = {r[0] for r in main.execute('SELECT id FROM honeypot_bears')}
         main.close()
-        assert remaining == {3}
-        # Archive contains exactly {1, 2} — no duplicate of row 1.
+        assert remaining == {1, 2, 3}
         arc = sqlite3.connect(dest)
         archived = {r[0] for r in arc.execute('SELECT id FROM honeypot_bears_archive')}
         arc.close()
-        assert archived == {1, 2}
+        assert archived == {1}
 
-    def test_archive_keeps_rows_when_copy_fails(self, tmp_path):
-        """If the archive copy fails, no rows are deleted (no data loss)."""
+    def test_archive_denies_before_connecting_destination(self, tmp_path):
+        """Denial occurs even if an archive destination would fail to open."""
         db = tmp_path / 'h.db'
         storage = SQLiteStorage(db_path=str(db))
         old_ts = '2000-01-01 00:00:00.000000'
@@ -712,31 +699,31 @@ class TestRetentionArchiveDelete:
             return conn
 
         with patch('manyfaced.db.storage.sqlite3.connect', side_effect=_connect):
-            result = storage.archive_old_records(days=1)
+            with pytest.raises(RuntimeError, match='verified'):
+                storage.archive_old_records(days=1)
         storage.close()
 
-        # Archive aborted; main table must be untouched.
-        assert result is None
+        # Archive denied; main table must be untouched.
         main = sqlite3.connect(str(db))
         remaining = {r[0] for r in main.execute('SELECT id FROM honeypot_bears')}
         main.close()
         assert remaining == {1, 2}
 
-    def test_delete_old_records_removes_old_rows(self, tmp_path):
+    def test_delete_old_records_denied(self, tmp_path):
         db = tmp_path / 'h.db'
         storage = SQLiteStorage(db_path=str(db))
         old_ts = '2000-01-01 00:00:00.000000'
         new_ts = '2099-01-01 00:00:00.000000'
         self._seed(storage, [(1, '10.0.0.1', 'h1', old_ts), (2, '10.0.0.2', 'h2', new_ts)])
 
-        deleted = storage.delete_old_records(days=1)
+        with pytest.raises(RuntimeError, match='verified'):
+            storage.delete_old_records(days=1)
         storage.close()
 
-        assert deleted == 1
         main = sqlite3.connect(str(db))
         remaining = {r[0] for r in main.execute('SELECT id FROM honeypot_bears')}
         main.close()
-        assert remaining == {2}
+        assert remaining == {1, 2}
 
 
 class TestListenPortColumn:
