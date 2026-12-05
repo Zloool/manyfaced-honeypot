@@ -1,0 +1,9 @@
+# Template only: not installed or enabled.
+[Unit]
+Description=Schedule Manyfaced capacity sampling
+
+[Timer]
+OnBootSec=@BOOT_DELAY@s
+OnUnitActiveSec=@PERIOD@s
+Unit=manyfaced-capacity.service
+# No installation target: activation requires separate operator approval.
