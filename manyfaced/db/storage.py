@@ -991,12 +991,12 @@ class SQLiteStorage(StorageBackend):
         """Return the path to the SQLite database file."""
         return self._db_path
 
-    def delete_old_records(self, days: int = 90) -> int:
+    def delete_old_records(self, days: int = 7) -> int:
         """Delete records older than *days* days from the honeypot_bears table.
 
         Args:
             days: Number of days to retain. Records with timestamp older than
-                this many days will be deleted. Defaults to 90.
+                this many days will be deleted. Defaults to 7.
 
         Returns:
             Number of rows deleted.
@@ -2283,12 +2283,12 @@ class PostgreSQLStorage(StorageBackend):
 
     # -- data lifecycle (issue #243 #4) --------------------------------------
 
-    def delete_old_records(self, days: int = 90) -> int:
+    def delete_old_records(self, days: int = 7) -> int:
         """Delete records older than *days* days from the honeypot_bears table.
 
         Args:
             days: Number of days to retain. Records with timestamp older than
-                this many days will be deleted. Defaults to 90.
+                this many days will be deleted. Defaults to 7.
 
         Returns:
             Number of rows deleted.
