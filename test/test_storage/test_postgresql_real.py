@@ -10,6 +10,7 @@ behavior that the mocked ``test_postgresql.py`` cannot cover.
 """
 
 import os
+from datetime import datetime, timedelta
 
 import pytest
 
@@ -88,26 +89,34 @@ def test_real_get_storage_singleton(storage):
 
 
 def test_real_delete_old_records(storage):
+    # The timestamp column is TEXT and delete_old_records compares it
+    # lexicographically against a '%Y-%m-%d %H:%M:%S.%f' cutoff, so seed with
+    # the same collector format. Relative dates keep the fixture valid as time
+    # passes (a hardcoded 'recent' date eventually ages out of the window).
+    now = datetime.now()
+    old_ts = (now - timedelta(days=30)).strftime('%Y-%m-%d %H:%M:%S.%f')
+    new_ts = now.strftime('%Y-%m-%d %H:%M:%S.%f')
     old = {
         'ip': '198.51.100.7',
-        'timestamp': '2000-01-01T00:00:00',
+        'timestamp': old_ts,
         'is_detected': 1,
         'parsed_request': {'command': 'GET', 'path': '/old'},
         'raw_request': 'GET /old HTTP/1.1',
     }
     new = {
         'ip': '198.51.100.8',
-        'timestamp': '2026-07-08T12:00:00',
+        'timestamp': new_ts,
         'is_detected': 1,
         'parsed_request': {'command': 'GET', 'path': '/new'},
         'raw_request': 'GET /new HTTP/1.1',
     }
     storage.insert(old)
     storage.insert(new)
-    with pytest.raises(RuntimeError, match='verified'):
-        storage.delete_old_records(days=90)
+    deleted = storage.delete_old_records()  # default window: 7 days
+    assert deleted == 1
     rows = storage.recent_records(limit=100)
-    assert {row['bot_ip'] for row in rows} == {'198.51.100.7', '198.51.100.8'}
+    assert len(rows) == 1
+    assert rows[0]['bot_ip'] == '198.51.100.8'
 
 
 def test_real_aggregate_stats(storage):

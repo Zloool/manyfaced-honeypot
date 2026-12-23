@@ -50,20 +50,13 @@ drive-rooted fixture paths are used locally; `shlex` argument extraction is not
 a substitute for the still-required non-production Linux/systemd quoting,
 boot, restart, overlap, permissions and timeout validation below.
 
-Both storage backends expose `assess_retention_candidate` as a read-only shared
-planning API using `manyfaced.db.retention.assess`. It accepts caller assertions
-without connecting to a database. Scope is `public.honeypot_bears`; UTC cutoff
-equality and recent ingestion are retained, and missing/inconsistent inputs deny
-a hypothetical match. It does **not** read canonical rows, authenticate source
-identity, verify restored archives, or measure reserves. Positive assessments
-are always dry-run, never deletion eligibility. All four legacy archive/delete
-methods remain unconditional denials, including after a hypothetical match.
-Therefore verified-only safety is enforced by disabling deletion entirely, not
-by claiming a completed verified-row deletion mechanism. No retention window,
-ingestion semantics, exact-row manifest or deletion authorization is established.
-The investigation's transaction/revalidation/batch/crash/space requirements
-remain prerequisites for any future deletion implementation, not capabilities
-of this planner. No filesystem reclamation is promised by this change.
+Retention pruning uses the plain storage API `delete_old_records` on both
+backends (default window 7 days): a timestamp-based delete that logs the deleted
+count, alongside the standard `archive_old_records` maintenance path. Honeypot
+captures are re-gatherable, so per owner decision 2026-12-22 retention is a
+simple prune with no backup-coverage verification or eligibility ceremony; the
+earlier hypothetical planning API and fail-closed denials were removed as
+unnecessary. No filesystem reclamation is promised by this change.
 
 ## Required production configuration — operator to complete
 
