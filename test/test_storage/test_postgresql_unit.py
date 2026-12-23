@@ -296,3 +296,104 @@ class TestAbortedTransactionRecovery:
 
 def dump_exists(path):
     return (path / 'dump.jsonl').exists()
+
+
+class _TxnTrackingConn:
+    """psycopg2 connection stand-in that mirrors transaction semantics.
+
+    With autocommit off (psycopg2's default) the first ``execute()`` opens a
+    transaction — exactly like libpq — and only ``commit()``/``rollback()``
+    end it. Setting ``autocommit = True`` makes every statement self-ending,
+    so ``in_transaction`` never flips on. This lets tests observe whether a
+    read path leaves its pooled connection *idle in transaction*.
+    """
+
+    def __init__(self):
+        self.autocommit = False
+        self.in_transaction = False
+        self.closed = False
+
+    def cursor(self):
+        return _TxnTrackingCursor(self)
+
+    def commit(self):
+        self.in_transaction = False
+
+    def rollback(self):
+        if not self.autocommit:  # psycopg2 raises TypeError under autocommit
+            self.in_transaction = False
+
+    def close(self):
+        self.closed = True
+
+
+class _TxnTrackingCursor:
+    """Cursor over a :class:`_TxnTrackingConn` returning empty results."""
+
+    def __init__(self, conn):
+        self._conn = conn
+        self.description = [('count',)]
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc_info):
+        return False
+
+    def execute(self, sql, params=None):
+        if not self._conn.autocommit:
+            # libpq/psycopg2 starts a transaction on the first statement.
+            self._conn.in_transaction = True
+
+    def fetchone(self):
+        return (0,)
+
+    def fetchall(self):
+        return []
+
+
+class TestReadConnIdleInTransaction:
+    """Regression (prod incident, Dec 2026): dashboard read connections must
+    never sit idle-in-transaction.
+
+    ``_read_conn`` pools one psycopg2 connection per thread for reuse. With
+    autocommit off, every SELECT — including the liveness probe on a reused
+    connection — opened a transaction that nothing ever ended, so an idle
+    reader backend held AccessShare locks indefinitely (prod: one backend sat
+    idle-in-transaction ~14h). Read connections must run with autocommit so no
+    statement leaves an open transaction behind.
+    """
+
+    def _storage_with_tracking_read_conn(self, fake_psycopg2, monkeypatch):
+        # __init__/_init_db consumes the first connect (the writer); every
+        # later connect comes from _new_conn() on the read path.
+        writer = MagicMock()
+        txn_conn = _TxnTrackingConn()
+        calls = {'n': 0}
+
+        def _connect(**kwargs):
+            calls['n'] += 1
+            return writer if calls['n'] == 1 else txn_conn
+
+        fake_psycopg2.connect.side_effect = _connect
+        monkeypatch.delenv('HONEY_DB_BACKEND', raising=False)
+        storage = PostgreSQLStorage()
+        assert storage._conn is writer
+        return storage, txn_conn
+
+    def test_first_read_leaves_no_open_transaction(self, fake_psycopg2, monkeypatch):
+        storage, txn_conn = self._storage_with_tracking_read_conn(fake_psycopg2, monkeypatch)
+        assert storage.count_recent() == 0
+        # The dedicated read connection must run in autocommit ...
+        assert txn_conn.autocommit is True
+        # ... so no transaction is left open after the SELECT completes.
+        assert txn_conn.in_transaction is False
+
+    def test_reused_read_connection_probe_leaves_no_open_transaction(
+        self, fake_psycopg2, monkeypatch
+    ):
+        storage, txn_conn = self._storage_with_tracking_read_conn(fake_psycopg2, monkeypatch)
+        storage.count_recent()  # creates + uses the pooled read connection
+        storage.count_recent()  # reuse: liveness probe SELECT 1 on same conn
+        assert txn_conn.autocommit is True
+        assert txn_conn.in_transaction is False
