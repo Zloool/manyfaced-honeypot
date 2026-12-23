@@ -1792,17 +1792,33 @@ class PostgreSQLStorage(StorageBackend):
             yield conn
 
     def _new_conn(self):
-        """Open a fresh connection using the same DSN/params as the writer."""
+        """Open a fresh READ connection with autocommit enabled.
+
+        Read connections must never hold an open transaction: psycopg2's
+        default (autocommit off) makes every SELECT — including the liveness
+        probe in :meth:`_read_conn` — start a transaction that nothing ever
+        ends, so the pooled thread-local connection sits *idle in transaction*
+        indefinitely and keeps holding AccessShare locks against VACUUM/DDL
+        (prod: one reader backend idle-in-transaction ~14h). Autocommit makes
+        each read statement self-ending. This is safe because these connections
+        are read-only — every ``_read_cursor`` caller runs SELECTs, and under
+        READ COMMITTED each statement already gets its own snapshot, so even
+        multi-statement readers (aggregate_stats) see identical results. The
+        writer keeps its dedicated transactional connection (explicit commits).
+        """
         if self._dsn:
-            return psycopg2.connect(dsn=self._dsn, sslmode=self._sslmode)
-        return psycopg2.connect(
-            host=self._host,
-            port=self._port,
-            database=self._database,
-            user=self._user,
-            password=self._password,
-            sslmode=self._sslmode,
-        )
+            conn = psycopg2.connect(dsn=self._dsn, sslmode=self._sslmode)
+        else:
+            conn = psycopg2.connect(
+                host=self._host,
+                port=self._port,
+                database=self._database,
+                user=self._user,
+                password=self._password,
+                sslmode=self._sslmode,
+            )
+        conn.autocommit = True
+        return conn
 
     @contextmanager
     def _read_cursor(self):  # type: ignore[return-value]
