@@ -1,0 +1,66 @@
+name: Regenerate uv.lock
+
+# Dependabot's pip ecosystem edits version bounds in pyproject.toml but never
+# re-resolves the lockfile, so every dependency PR failed CI's `uv sync
+# --locked` gate ("The lockfile at `uv.lock` needs to be updated, but
+# `--locked` was provided") — issue #773. This workflow closes that gap: when
+# a same-repo PR changes pyproject.toml, it runs `uv lock` against the PR head
+# branch and pushes the regenerated uv.lock back to the PR. The push triggers
+# a fresh `synchronize` event, so the normal CI gates (uv sync --locked in the
+# lint/test/typecheck jobs) re-run against a consistent lockfile.
+#
+# Design notes:
+#   - Deliberately NOT a required status check: it is a mutator, not a gate.
+#     Enforcement stays with CI's `uv sync --locked` — a stale lock still
+#     fails the PR until this workflow repairs it. Making this job required
+#     would also reintroduce the orphaned-check cancellation hazard documented
+#     in ci.yml: the workflow's own push supersedes the run that produced it.
+#   - Same-repo PRs only: Dependabot branches live in this repo and can be
+#     pushed with GITHUB_TOKEN. Fork PRs get a read-only token and their
+#     manifests are untrusted input, so they are skipped rather than resolved
+#     and pushed against.
+#   - Uses the same pinned setup-uv as ci.yml so the regenerated lock is
+#     written by the same uv the CI gates consume. Dependabot bumps both
+#     references together; test/test_ci/test_dependabot_relock.py guards the
+#     parity.
+
+on:
+  pull_request:
+    branches: [master]
+    paths:
+      - pyproject.toml
+
+concurrency:
+  group: uv-relock-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  relock:
+    name: Regenerate uv.lock
+    runs-on: ubuntu-latest
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout PR head branch
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.head_ref }}
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+
+      - name: Regenerate lockfile
+        run: uv lock
+
+      - name: Commit and push regenerated lockfile
+        run: |
+          if git diff --quiet -- uv.lock; then
+            echo 'uv.lock already matches pyproject.toml; nothing to push.'
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add uv.lock
+          git commit -m 'chore(deps): regenerate uv.lock to match pyproject.toml'
+          git push
