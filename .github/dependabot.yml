@@ -5,7 +5,10 @@ updates:
     schedule:
       interval: "weekly"
     # Open PRs against the default branch; CI (lint/test/typecheck/drift) gates
-    # them and an agent reviews + merges. Relock with uv and commit uv.lock.
+    # them and an agent reviews + merges. Relock with uv and commit uv.lock
+    # is automated by the "Regenerate uv.lock" workflow
+    # (.github/workflows/uv-relock.yml) for PRs that change pyproject.toml
+    # (issue #773).
     open-pull-requests-limit: 10
     labels:
       - "dependencies"
