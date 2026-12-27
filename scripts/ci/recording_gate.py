@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """CI recording gate — issues #149 / #256.
 
 ``--generate-config`` proves the image's console script loads; it does not prove
