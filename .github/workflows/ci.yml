@@ -264,6 +264,35 @@ jobs:
           fi
           echo "OK: gate fails when insertion is suppressed"
 
+      - name: "Smoke: a synthetic report traverses the running container into the DB"
+        # The canary drives ServerHandler in-process and the recording gate
+        # writes straight to storage. Neither exercises the container's own
+        # server socket, so a container whose server starts but mishandles
+        # reports passes both. This drives the real path end to end: an
+        # encrypted report over TCP into a started container, asserted in that
+        # container's own database.
+        run: |
+          set -euo pipefail
+          CONTAINER=ci-e2e
+          PORT=18888
+          cleanup() { docker rm -f "$CONTAINER" >/dev/null 2>&1 || true; }
+          trap cleanup EXIT
+
+          docker run -d --name "$CONTAINER" --env-file .env \
+            -e HONEY_DB_BACKEND=sqlite \
+            -e HONEY_DB_PATH=/tmp/ci-e2e.sqlite \
+            -e HONEY_DEFAULT_KEY=beehive123 \
+            -e HONEY_HIVEPASS=ci_local_hivepass \
+            -e HONEY_AUTHORIZED_BEES="testbee:beehive123" \
+            -p "127.0.0.1:${PORT}:8888" \
+            manyfaced:ci
+
+          echo "== Healthy: a real report must traverse the container's server =="
+          uv run --quiet python scripts/ci/container_e2e.py --port "$PORT" --container "$CONTAINER"
+
+          echo "== Negative: an unauthorized report must NOT be recorded =="
+          uv run --quiet python scripts/ci/container_e2e.py --port "$PORT" --container "$CONTAINER" --expect-rejected
+
   postgres:
     # Issue #243 #10 — validate the PostgreSQL backend against a REAL Postgres.
     # The mocked test_postgresql.py (run in the `test` job) only checks SQL
