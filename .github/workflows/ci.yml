@@ -212,8 +212,16 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # The container e2e step drives the real client code, so this job needs
+      # the project's dependencies — a locked install, as the sibling jobs do.
+      - name: Install uv
+        uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+
+      - name: Install dependencies (locked)
+        run: uv sync --locked
+
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v4.3.0
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Build image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -235,6 +243,63 @@ jobs:
         run: |
           cp templates/honeypot.env.example .env
           docker compose config --quiet
+
+      - name: "Smoke: the image records an event through the real storage path"
+        # Issue #149 — the canary test's own docstring called for this promotion
+        # once the droplet ran the container image, which it has since 2026-07-08.
+        # `--generate-config` proves the console script loads; it does NOT prove
+        # the image can persist a capture. The 2026-07 silent-stop shipped a
+        # container that started and answered on its ports while recording
+        # nothing, so this asserts a real row lands through the real storage path
+        # — and that the gate fails when the write goes nowhere.
+        run: |
+          set -euo pipefail
+          echo "== Healthy: the image must persist a record =="
+          docker run --rm \
+            -e HONEY_DB_BACKEND=sqlite \
+            -e HONEY_DB_PATH=/tmp/ci-recording-gate.sqlite \
+            --entrypoint python manyfaced:ci /app/scripts/ci/recording_gate.py
+
+          echo "== Negative: a suppressed insert must fail this gate =="
+          # A gate that has never failed is not evidence of a gate.
+          if docker run --rm \
+            -e HONEY_DB_BACKEND=sqlite \
+            -e HONEY_DB_PATH=/tmp/ci-recording-gate-neg.sqlite \
+            --entrypoint python manyfaced:ci /app/scripts/ci/recording_gate.py --suppress-insert
+          then
+            echo "ERROR: gate passed with insertion suppressed — it cannot detect the silent-stop class"
+            exit 1
+          fi
+          echo "OK: gate fails when insertion is suppressed"
+
+      - name: "Smoke: a synthetic report traverses the running container into the DB"
+        # The canary drives ServerHandler in-process and the recording gate
+        # writes straight to storage. Neither exercises the container's own
+        # server socket, so a container whose server starts but mishandles
+        # reports passes both. This drives the real path end to end: an
+        # encrypted report over TCP into a started container, asserted in that
+        # container's own database.
+        run: |
+          set -euo pipefail
+          CONTAINER=ci-e2e
+          PORT=18888
+          cleanup() { docker rm -f "$CONTAINER" >/dev/null 2>&1 || true; }
+          trap cleanup EXIT
+
+          docker run -d --name "$CONTAINER" --env-file .env \
+            -e HONEY_DB_BACKEND=sqlite \
+            -e HONEY_DB_PATH=/tmp/ci-e2e.sqlite \
+            -e HONEY_DEFAULT_KEY=beehive123 \
+            -e HONEY_HIVEPASS=ci_local_hivepass \
+            -e HONEY_AUTHORIZED_BEES="testbee:beehive123" \
+            -p "127.0.0.1:${PORT}:8888" \
+            manyfaced:ci
+
+          echo "== Healthy: a real report must traverse the container's server =="
+          uv run --quiet python scripts/ci/container_e2e.py --port "$PORT" --container "$CONTAINER"
+
+          echo "== Negative: an unauthorized report must NOT be recorded =="
+          uv run --quiet python scripts/ci/container_e2e.py --port "$PORT" --container "$CONTAINER" --expect-rejected
 
   postgres:
     # Issue #243 #10 — validate the PostgreSQL backend against a REAL Postgres.
