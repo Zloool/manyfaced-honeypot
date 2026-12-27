@@ -347,6 +347,25 @@ jobs:
             done
           '"'"''
 
+      - name: Ship the verification script to the droplet
+        # The verification below runs /opt/manyfaced/scripts/verify_deploy.sh —
+        # the droplet's copy. Nothing shipped that file, so the repo's reviewed,
+        # linted version could silently drift from what production actually ran
+        # (it had: the droplet still held a pre-container-check version, so a
+        # fix to this script had no effect on deploys). Ship it every deploy and
+        # keep the repository the source of truth.
+        env:
+          DROPLET_SSH_PORT: ${{ secrets.DROPLET_SSH_PORT }}
+          DROPLET_SSH_USER: ${{ secrets.DROPLET_SSH_USER }}
+          DROPLET_SERVER_IP: ${{ secrets.DROPLET_SERVER_IP }}
+        run: |
+          set -euo pipefail
+          SSH_OPTS=(-o StrictHostKeyChecking=accept-new -o ServerAliveInterval=30 -o ServerAliveCountMax=10 -p "${DROPLET_SSH_PORT}")
+          TARGET="${DROPLET_SSH_USER}@${DROPLET_SERVER_IP}"
+          ssh "${SSH_OPTS[@]}" "$TARGET" "install -d -m 755 /opt/manyfaced/scripts"
+          ssh "${SSH_OPTS[@]}" "$TARGET" "cat > /opt/manyfaced/scripts/verify_deploy.sh && chmod 755 /opt/manyfaced/scripts/verify_deploy.sh" < scripts/verify_deploy.sh
+          echo "Shipped scripts/verify_deploy.sh to the droplet"
+
       - name: Verify recording actually works (not just ports listening)
         # Ports-only health checks pass even when DB writes silently fail
         # (the 2026-07 silent-stop). Run the DB-write verification on the
