@@ -26,7 +26,7 @@ dev = [
     "pytest-timeout>=2.4.0",
     "ruff==0.16.5",
     "pytest-cov>=7.1.0",
-    "basedpyright>=1.39",
+    "basedpyright>=1.40.2",
     "pyyaml>=6.0",
 ]
 
