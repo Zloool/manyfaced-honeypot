@@ -113,6 +113,26 @@ jobs:
       # accept-new on each ssh call below (no separate ssh-keyscan, which can
       # hang/fail intermittently over a custom port).
 
+      # ── Ship the verification script (before anything that runs it) ──────
+      # The deploy runs /opt/manyfaced/scripts/verify_deploy.sh — the droplet's
+      # copy — and nothing shipped that file, so the repo's reviewed, linted
+      # version could silently drift from what production actually ran (it had).
+      # Shipped first so both the forward verification AND the rollback
+      # verification below run the reviewed copy, including when the deploy
+      # fails before reaching those steps.
+      - name: Ship the verification script to the droplet
+        env:
+          DROPLET_SSH_PORT: ${{ secrets.DROPLET_SSH_PORT }}
+          DROPLET_SSH_USER: ${{ secrets.DROPLET_SSH_USER }}
+          DROPLET_SERVER_IP: ${{ secrets.DROPLET_SERVER_IP }}
+        run: |
+          set -euo pipefail
+          SSH_OPTS=(-o StrictHostKeyChecking=accept-new -o ServerAliveInterval=30 -o ServerAliveCountMax=10 -p "${DROPLET_SSH_PORT}")
+          TARGET="${DROPLET_SSH_USER}@${DROPLET_SERVER_IP}"
+          ssh "${SSH_OPTS[@]}" "$TARGET" "install -d -m 755 /opt/manyfaced/scripts"
+          ssh "${SSH_OPTS[@]}" "$TARGET" "cat > /opt/manyfaced/scripts/verify_deploy.sh && chmod 755 /opt/manyfaced/scripts/verify_deploy.sh" < scripts/verify_deploy.sh
+          echo "Shipped scripts/verify_deploy.sh to the droplet"
+
       # ── Container-based deploy (issue #149) ──────────────────────────────
       # The honeypot now runs as a pinned GHCR image instead of a
       # rsync'd venv + systemd unit. The image is built by the
@@ -347,25 +367,6 @@ jobs:
             done
           '"'"''
 
-      - name: Ship the verification script to the droplet
-        # The verification below runs /opt/manyfaced/scripts/verify_deploy.sh —
-        # the droplet's copy. Nothing shipped that file, so the repo's reviewed,
-        # linted version could silently drift from what production actually ran
-        # (it had: the droplet still held a pre-container-check version, so a
-        # fix to this script had no effect on deploys). Ship it every deploy and
-        # keep the repository the source of truth.
-        env:
-          DROPLET_SSH_PORT: ${{ secrets.DROPLET_SSH_PORT }}
-          DROPLET_SSH_USER: ${{ secrets.DROPLET_SSH_USER }}
-          DROPLET_SERVER_IP: ${{ secrets.DROPLET_SERVER_IP }}
-        run: |
-          set -euo pipefail
-          SSH_OPTS=(-o StrictHostKeyChecking=accept-new -o ServerAliveInterval=30 -o ServerAliveCountMax=10 -p "${DROPLET_SSH_PORT}")
-          TARGET="${DROPLET_SSH_USER}@${DROPLET_SERVER_IP}"
-          ssh "${SSH_OPTS[@]}" "$TARGET" "install -d -m 755 /opt/manyfaced/scripts"
-          ssh "${SSH_OPTS[@]}" "$TARGET" "cat > /opt/manyfaced/scripts/verify_deploy.sh && chmod 755 /opt/manyfaced/scripts/verify_deploy.sh" < scripts/verify_deploy.sh
-          echo "Shipped scripts/verify_deploy.sh to the droplet"
-
       - name: Verify recording actually works (not just ports listening)
         # Ports-only health checks pass even when DB writes silently fail
         # (the 2026-07 silent-stop). Run the DB-write verification on the
@@ -436,4 +437,18 @@ jobs:
 
           ssh -o StrictHostKeyChecking=accept-new -o ServerAliveInterval=30 -o ServerAliveCountMax=10 -p "${DROPLET_SSH_PORT}" "${DROPLET_SSH_USER}@${DROPLET_SERVER_IP}" "docker rm -f manyfaced 2>/dev/null || true"
           ssh -o StrictHostKeyChecking=accept-new -o ServerAliveInterval=30 -o ServerAliveCountMax=10 -p "${DROPLET_SSH_PORT}" "${DROPLET_SSH_USER}@${DROPLET_SERVER_IP}" "docker run -d --name manyfaced --restart unless-stopped --network host --user 1001:1001 --env HOME=/opt/manyfaced/bots --env XDG_CONFIG_HOME=/opt/manyfaced/host-config --env-file /opt/manyfaced/honeypot.env -v /home/honeypot/.config/manyfaced:/opt/manyfaced/host-config/manyfaced:ro -v /opt/manyfaced/bots:/opt/manyfaced/bots '${PREV_IMG}'"
-          echo "Rollback successful — container running on ${PREV_IMG}"
+          echo "Rollback: container re-launched on ${PREV_IMG}"
+
+          # A restart is not a recovery. Re-run the same check the forward path
+          # ran, because a revert can restore a container without restoring
+          # health: the previous image may itself be the one that cannot record,
+          # or the relaunch may have failed silently. "Rollback ran" and
+          # "recording works" are different claims, so make the second one.
+          echo "== Verifying the rolled-back container actually records =="
+          if ssh -o StrictHostKeyChecking=accept-new -o ServerAliveInterval=30 -o ServerAliveCountMax=10 -p "${DROPLET_SSH_PORT}" "${DROPLET_SSH_USER}@${DROPLET_SERVER_IP}" "bash /opt/manyfaced/scripts/verify_deploy.sh"; then
+            echo "Rollback verified — recording healthy on ${PREV_IMG}"
+          else
+            echo "FAIL: rollback restored ${PREV_IMG} but recording does NOT verify."
+            echo "This deploy is NOT recovered — manual intervention required."
+            exit 1
+          fi
