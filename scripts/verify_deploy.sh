@@ -10,6 +10,10 @@
 # client deliberately drops internal/loopback source IPs, so a loopback request
 # is never recorded).
 #
+# Both checks run INSIDE the running container (see the guard below). Production
+# has run the container image since the #149 cutover, so a write through a
+# host-side venv would prove the wrong code path can record.
+#
 # Exits 0 if recording is healthy, 1 if not. Run on the droplet as root.
 
 set -euo pipefail
@@ -18,6 +22,26 @@ set -euo pipefail
 if [ -f /opt/manyfaced/honeypot.env ]; then
   set -a; . /opt/manyfaced/honeypot.env; set +a
 fi
+
+# Verify the RUNNING SERVICE, not a host-side venv.
+#
+# Production has run the container image since the #149 cutover (2026-07-08).
+# A host venv at /opt/manyfaced/releases/current/venv is a different code path
+# with its own interpreter and its own config resolution, so a write that lands
+# through it does NOT prove the container that actually records captures can
+# write. Every check below therefore runs inside the container, where the env
+# file, the backend and the storage code are exactly production's.
+CONTAINER="${MANYFACED_CONTAINER:-manyfaced}"
+# Check .State.Running, not mere existence: `docker inspect` succeeds for a
+# container that is restarting or exited, and `docker exec` against one fails
+# with an opaque signal rather than a usable message.
+if [ "$(docker inspect --format '{{.State.Running}}' "$CONTAINER" 2>/dev/null)" != "true" ]; then
+  echo "ERROR: container '$CONTAINER' is not running — cannot verify recording."
+  echo "Verification must exercise the running service, not a host-side venv."
+  exit 1
+fi
+# -i so the heredoc bodies below reach the container's stdin.
+run_in_service() { docker exec -i "$CONTAINER" python - ; }
 
 # 0) Guard: the resolved DB path MUST be absolute. A relative path under the
 # systemd CWD (the orphaned `current` symlink) would split recording onto a
@@ -33,7 +57,7 @@ BACKEND="${HONEY_DB_BACKEND:-sqlite}"
 if [ "$BACKEND" = "postgresql" ]; then
   echo "OK: backend is postgresql (no file path to validate)"
 else
-  "$VENV" - <<'PY'
+  run_in_service <<'PY'
 from manyfaced.db.storage import validate_db_path_absolute
 
 if not validate_db_path_absolute():
@@ -47,10 +71,6 @@ print("OK: DB path is absolute")
 PY
 fi
 
-CURRENT_TARGET="$(readlink -f /opt/manyfaced/current 2>/dev/null || echo /opt/manyfaced/releases/current)"
-VENV="${CURRENT_TARGET}/venv/bin/python3"
-[ -x "$VENV" ] || VENV="/opt/manyfaced/venv/bin/python3"
-
 # 1) Reconcile schema (non-destructive; only adds missing columns).
 #    SQLite-only: PostgreSQLStorage self-manages its schema at connect time
 #    (CREATE TABLE IF NOT EXISTS + ALTER COLUMN for each new column in
@@ -62,12 +82,12 @@ echo "== Reconciling schema =="
 if [ "$BACKEND" = "postgresql" ]; then
   echo "OK: backend is postgresql -- schema is self-managed by PostgreSQLStorage; skipping SQLite migrate"
 else
-  "$VENV" "${CURRENT_TARGET}/scripts/migrate_db.py"
+  docker exec -i "$CONTAINER" python /app/scripts/migrate_db.py
 fi
 
 # 2) Prove a write lands through the real storage path.
 echo "== Verifying a record can be written =="
-"$VENV" - <<'PY'
+run_in_service <<'PY'
 import datetime
 from manyfaced.db.storage import get_storage
 
@@ -75,7 +95,8 @@ storage = get_storage()
 rec = {
     'ip': '127.0.0.1',
     'raw_request': 'GET /deploy-health-check HTTP/1.1\r\nHost: verify\r\n\r\n',
-    'timestamp': datetime.datetime.utcnow().isoformat(sep=' '),
+    'timestamp': datetime.datetime.now(datetime.timezone.utc).replace(
+        tzinfo=None).isoformat(sep=' '),
     'parsed_request': {'command': 'GET', 'path': '/deploy-health-check'},
     'is_detected': 0,
     'HIVELOGIN': '',
