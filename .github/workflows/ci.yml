@@ -236,6 +236,34 @@ jobs:
           cp templates/honeypot.env.example .env
           docker compose config --quiet
 
+      - name: "Smoke: the image records an event through the real storage path"
+        # Issue #149 — the canary test's own docstring called for this promotion
+        # once the droplet ran the container image, which it has since 2026-07-08.
+        # `--generate-config` proves the console script loads; it does NOT prove
+        # the image can persist a capture. The 2026-07 silent-stop shipped a
+        # container that started and answered on its ports while recording
+        # nothing, so this asserts a real row lands through the real storage path
+        # — and that the gate fails when the write goes nowhere.
+        run: |
+          set -euo pipefail
+          echo "== Healthy: the image must persist a record =="
+          docker run --rm \
+            -e HONEY_DB_BACKEND=sqlite \
+            -e HONEY_DB_PATH=/tmp/ci-recording-gate.sqlite \
+            --entrypoint python manyfaced:ci /app/scripts/ci/recording_gate.py
+
+          echo "== Negative: a suppressed insert must fail this gate =="
+          # A gate that has never failed is not evidence of a gate.
+          if docker run --rm \
+            -e HONEY_DB_BACKEND=sqlite \
+            -e HONEY_DB_PATH=/tmp/ci-recording-gate-neg.sqlite \
+            --entrypoint python manyfaced:ci /app/scripts/ci/recording_gate.py --suppress-insert
+          then
+            echo "ERROR: gate passed with insertion suppressed — it cannot detect the silent-stop class"
+            exit 1
+          fi
+          echo "OK: gate fails when insertion is suppressed"
+
   postgres:
     # Issue #243 #10 — validate the PostgreSQL backend against a REAL Postgres.
     # The mocked test_postgresql.py (run in the `test` job) only checks SQL
