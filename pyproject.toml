@@ -19,15 +19,15 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-postgres = ["psycopg2-binary>=2.9"]
+postgres = ["psycopg2-binary>=2.9.13"]
 # One dependency per line so Dependabot bumps touch disjoint lines (#774).
 dev = [
     "pytest>=7.0",
-    "pytest-timeout>=2.1",
-    "ruff==0.16.5",
+    "pytest-timeout>=2.4.0",
+    "ruff==0.17.8",
     "pytest-cov>=7.1.0",
-    "basedpyright>=1.39",
-    "pyyaml>=6.0",
+    "basedpyright>=1.40.2",
+    "pyyaml>=6.0.5",
 ]
 
 [project.scripts]
